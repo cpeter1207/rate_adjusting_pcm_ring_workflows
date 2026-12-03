@@ -24,6 +24,8 @@ on:
     secrets:
       APT_INDEX_DISPATCH_TOKEN:
         required: true
+      IMAGE_BUILD_DISPATCH_TOKEN:
+        required: false
 
 permissions:
   checks: read
@@ -249,7 +251,27 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source-archive
-          path: release
+          path: release-source
+      - name: Stage corresponding source and normalize package names
+        id: stage-release
+        run: |
+          set -euo pipefail
+          sources=(release-source/*.tar.gz)
+          [[ ${#sources[@]} == 1 && -f "${sources[0]}" ]]
+          cp -- "${sources[0]}" release/
+          printf 'source-archive=%s\n' "${sources[0]##*/}" >> "$GITHUB_OUTPUT"
+          for package in release/*.deb; do
+            normalized="${package//\~/.}"
+            if [[ "$normalized" != "$package" ]]; then mv -- "$package" "$normalized"; fi
+          done
+      - name: Prepare the SD image release manifest
+        id: image-manifest
+        uses: cpeter1207/rpt_advanced-workflows/.github/actions/image-release-manifest@main
+        with:
+          asset-directory: release
+          repository: cpeter1207/rate_adjusting_pcm_ring
+          tag: ${{ inputs.tag }}
+          source-archive: ${{ steps.stage-release.outputs.source-archive }}
       - name: Publish release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -259,8 +281,16 @@ jobs:
           case "$TAG" in
             *-*) prerelease=(--prerelease) ;;
           esac
-          gh release create "$TAG" release/*.tar.gz release/*.deb \
+          gh release create "$TAG" release/*.tar.gz release/*.deb release/release-manifest.json \
             --generate-notes --title "$TAG" "${prerelease[@]}"
+      - name: Notify the SD image builder
+        continue-on-error: true
+        uses: cpeter1207/rpt_advanced-workflows/.github/actions/dispatch-image-release@main
+        with:
+          repository: cpeter1207/rate_adjusting_pcm_ring
+          tag: ${{ inputs.tag }}
+          manifest-sha256: ${{ steps.image-manifest.outputs.manifest-sha256 }}
+          token: ${{ secrets.IMAGE_BUILD_DISPATCH_TOKEN }}
 
   notify-package-index:
     needs: publish
