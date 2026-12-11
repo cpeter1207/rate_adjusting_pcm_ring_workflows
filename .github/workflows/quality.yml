@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ''
+      workflow_support_ref:
+        description: Use the matching companion revision when testing an isolated workflow change.
+        type: string
+        required: false
+        default: main
       samplerate_adapter_repository:
         description: Repository that publishes the required samplerate-adapter Debian packages.
         type: string
@@ -41,7 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: cpeter1207/rate_adjusting_pcm_ring_workflows
-          ref: main
+          ref: ${{ inputs.workflow_support_ref }}
           path: .workflow-support
       - name: Match the published samplerate release to the candidate source pin
         id: samplerate-source
@@ -136,7 +141,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: cpeter1207/rate_adjusting_pcm_ring_workflows
-          ref: main
+          ref: ${{ inputs.workflow_support_ref }}
           path: .workflow-support
       - name: Verify native target architecture
         env:
