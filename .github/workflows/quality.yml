@@ -19,7 +19,7 @@ on:
         required: false
         default: cpeter1207/rptadv-samplerate-adapter
       samplerate_adapter_tag:
-        description: Immutable samplerate-adapter release, unless the source pins a candidate ABI.
+        description: Released samplerate adapter; a source pin must match its exact commit.
         type: string
         required: false
         default: v0.1.0-alpha.1
@@ -31,6 +31,8 @@ jobs:
   independent:
     name: Platform-independent checks
     runs-on: ubuntu-24.04
+    outputs:
+      use_release: ${{ steps.samplerate-source.outputs.use_release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,13 +43,39 @@ jobs:
           repository: cpeter1207/rate_adjusting_pcm_ring_workflows
           ref: main
           path: .workflow-support
+      - name: Match the published samplerate release to the candidate source pin
+        id: samplerate-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADAPTER_REPO: ${{ inputs.samplerate_adapter_repository }}
+          ADAPTER_TAG: ${{ inputs.samplerate_adapter_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=.github/dependencies.json
+          use_release=false
+          if [[ ! -f "$manifest" ]]; then
+            use_release=true
+          elif pin=$(jq -er --arg repo "$ADAPTER_REPO" --arg name "${ADAPTER_REPO##*/}" '
+            select(length == 1) | .[0] |
+            select(.repository == $repo or .repository == $name) |
+            select((.packages | sort) == ["librptadv-samplerate-adapter-dev", "librptadv-samplerate-adapter2"]) |
+            .sha | select(test("^[0-9a-f]{40}$"))
+          ' "$manifest") &&
+            release_commit=$(gh api "repos/$ADAPTER_REPO/commits/$ADAPTER_TAG" --jq .sha) &&
+            [[ "$pin" == "$release_commit" ]] &&
+            [[ "$(gh api "repos/$ADAPTER_REPO/releases/tags/$ADAPTER_TAG" --jq '.draft | not')" == true ]]; then
+            use_release=true
+          fi
+          printf 'use_release=%s\n' "$use_release" >> "$GITHUB_OUTPUT"
       - name: Build explicitly pinned candidate adapter
+        if: steps.samplerate-source.outputs.use_release != 'true'
         uses: cpeter1207/rptadv-shared-library-workflows/actions/install-candidate-dependencies@main
         with:
           package-directory: build/samplerate-adapter-debs
           install: 'false'
       - name: Download the released samplerate adapter packages
-        if: hashFiles('.github/dependencies.json') == ''
+        if: steps.samplerate-source.outputs.use_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
@@ -115,12 +143,13 @@ jobs:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: test "$(dpkg --print-architecture)" = "$EXPECTED_ARCH"
       - name: Build explicitly pinned candidate adapter
+        if: needs.independent.outputs.use_release != 'true'
         uses: cpeter1207/rptadv-shared-library-workflows/actions/install-candidate-dependencies@main
         with:
           package-directory: build/samplerate-adapter-debs
           install: 'false'
       - name: Download the released samplerate adapter packages
-        if: hashFiles('.github/dependencies.json') == ''
+        if: needs.independent.outputs.use_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >

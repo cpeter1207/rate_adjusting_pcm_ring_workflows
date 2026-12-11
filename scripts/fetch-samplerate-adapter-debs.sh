@@ -41,3 +41,17 @@ if [[ ${#development[@]} -ne 1 || ! -f ${development[0]} ]]; then
         "$architecture" "$repository" "$tag" >&2
     exit 1
 fi
+
+# Verify the release's upload SHA-256 before any Debian package is consumed.
+release=$(gh api "repos/$repository/releases/tags/$tag")
+for package in "${runtime[0]}" "${development[0]}"; do
+    name=${package##*/}
+    sha256=$(jq -er --arg tag "$tag" --arg name "$name" '
+        select(.tag_name == $tag and .draft == false) |
+        [.assets[] | select(.name == $name) | .digest] |
+        select(length == 1) | .[0] | select(test("^sha256:[0-9a-f]{64}$")) |
+        sub("^sha256:"; "")
+    ' <<< "$release")
+    printf '%s  %s\n' "$sha256" "$package" | sha256sum --check --status
+    test "$(dpkg-deb -f "$package" Architecture)" = "$architecture"
+done
